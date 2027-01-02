@@ -768,20 +768,67 @@ option {
   margin-left: auto;
 }
 .cut {
-  width: 100%;
-  justify-content: space-between;
-  text-align: left;
-  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 8px;
+  margin-bottom: 5px;
 }
-.cut img {
-  width: 36%;
+.cutPreview {
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 4px;
+  gap: 8px;
+}
+.cutPreview img {
+  width: 34%;
+  aspect-ratio: 1.35;
+  object-fit: cover;
   border-radius: 5px;
 }
-.cut p {
-  margin: 3px 0;
+.cutPreview small {
+  display: block;
+  margin-top: 4px;
+  background: none;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
 }
 .cut.selected {
   background: #302844;
+}
+.cut.selected .cutPreview {
+  color: #ebdcff;
+}
+.cutDownload {
+  color: #cfbaff;
+  background: #9776ff1c;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+}
+.shortsZip {
+  margin: 2px 0 12px;
+}
+.summary {
+  margin: 12px 0;
+  background: #2a253d;
+  padding: 12px;
+  border-radius: 7px;
+  color: #d2c4ff;
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.summary span {
+  font-size: 12px;
+  color: #c6c3d6;
+}
+.dialog {
+  max-height: 95vh;
+  overflow: auto;
 }
 .error {
   position: fixed;

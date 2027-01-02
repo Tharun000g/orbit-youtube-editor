@@ -1,3 +1,5 @@
+import { unzipSync } from "fflate";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({
@@ -54,11 +56,22 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.screenshot({ path: "/tmp/orbit-laptop.png" });
   await click("Export");
+  const scope = page.getByLabel("Export scope");
+  assert.equal(await scope.inputValue(), "Short");
+  await scope.selectOption("Bundle");
   const download = page.waitForEvent("download", { timeout: 120000 });
-  await click("Export video");
+  await click("Download ZIP");
   await done();
   await (await download).saveAs("/tmp/orbit-export.zip");
-  console.log("downloaded");
+  const bundle = unzipSync(await readFile("/tmp/orbit-export.zip"));
+  const cuts = await page.locator(".cut").count();
+  assert.ok(cuts > 1);
+  assert.equal(Object.keys(bundle).length, cuts + 1);
+  for (let i = 0; i <= cuts; i++) {
+    const name = i === 0 ? "Compilation" : "Short-" + i;
+    assert.ok((bundle[name + ".mp4"] ?? bundle[name + ".webm"])?.length > 0);
+  }
+  console.log("Verified compilation and", cuts, "shorts in bundle");
   await page.locator("input[type=file]").setInputFiles("public/shot0.mp4");
   await done();
   await click("Captions");

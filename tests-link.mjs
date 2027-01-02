@@ -12,7 +12,7 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error") console.log(m.text().slice(0, 180));
   });
-  await page.goto("http://127.0.0.1:4891/");
+  await page.goto("http://127.0.0.1:5173/");
   await page.waitForSelector(".stage canvas");
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).first();
@@ -47,7 +47,10 @@ try {
   await button("Export").click();
   await page.locator(".dialog select").first().selectOption("Short");
   const download = page.waitForEvent("download", { timeout: 120000 });
-  await button("Export video").click();
+  await page
+    .locator(".dialog")
+    .getByRole("button", { name: /^Download Short [0-9]+$/ })
+    .click();
   await idle();
   await (await download).saveAs("/tmp/orbit-youtube-short.mp4");
   console.log("Exported");

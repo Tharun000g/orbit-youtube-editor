@@ -95,6 +95,49 @@ const fmt = (t: number) =>
     .join(":");
 const short = (t: number) => fmt(t).slice(t >= 3600 ? 0 : 3, 8);
 const resetClip = (c: Clip) => ({ ...c, id: uid() });
+const secondsLabel = (n: number) => Number(n.toFixed(2)) + "s";
+const preciseTime = (n: number) => {
+  const ticks = Math.round(n * 100);
+  return (
+    short(ticks / 100) +
+    (ticks % 100 ? "." + String(ticks % 100).padStart(2, "0") : "")
+  );
+};
+type ExportMode = "Short" | "Timeline" | "Bundle" | "Shorts";
+function TrimField({
+  label,
+  value,
+  commit,
+}: {
+  label: string;
+  value: number;
+  commit: (v: number) => void;
+}) {
+  const [draft, edit] = useState<string | null>(null);
+  return (
+    <label>
+      {label}{" "}
+      <input
+        type="number"
+        step="0.01"
+        value={draft ?? Number(value.toFixed(2))}
+        onChange={(e) => edit(e.target.value)}
+        onBlur={() => {
+          if (draft !== null && draft.trim() && Number.isFinite(Number(draft)))
+            commit(Number(draft));
+          edit(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            edit(null);
+            e.stopPropagation();
+          }
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+      />
+    </label>
+  );
+}
 function Btn({
   title,
   children,
@@ -197,7 +240,7 @@ function App() {
     [action, mode] = useState(false),
     [target, seconds] = useState(30),
     [quality, resolution] = useState(720),
-    [format, output] = useState("Timeline"),
+    [format, output] = useState<ExportMode>("Timeline"),
     [trim, editing] = useState(false),
     [group, scope] = useState("Timeline"),
     [link, setLink] = useState("");
@@ -311,6 +354,7 @@ function App() {
     modal(v);
   }
   async function work(fn: (signal: AbortSignal) => Promise<void>) {
+    if (cancel.current) return;
     play(false);
     modal("");
     warn("");
@@ -626,46 +670,80 @@ function App() {
       name(imported.name.slice(0, -4));
       tool("Color");
       magnify(1);
+    } else if (group === "Selected clip") {
+      const updated = clips.slice();
+      updated.splice(idx, 1, ...chosen);
+      save({ clips: updated, show: true });
+      jump(idx);
+      panel("Highlights");
+      return;
     } else save({ clips: chosen, show: true, ratio: "16:9" });
     seek(0);
     panel("Highlights");
-    output("Bundle");
   }
-  function exportFiles() {
+  function openExport(request?: ExportMode) {
+    const hasTrim = c && m && (c.a > 0 || c.b < m.len);
+    output(
+      request ??
+        (tab === "Highlights" || hasTrim || trim ? "Short" : "Timeline"),
+    );
+    open("Export");
+  }
+  function exportFiles(mode: ExportMode, selected: Clip) {
+    // Capture the requested clip before rendering, independent of playhead or modal state.
+    const number = clips.findIndex((k) => k.id === selected.id) + 1;
+    if (!number || busy) return;
+    const base =
+      title
+        .trim()
+        .replace(/[\\/:*?"<>|]/g, "_")
+        .slice(0, 100) || "Orbit";
+    const singleName = base + "-short-" + String(number).padStart(2, "0");
     work(async (signal) => {
-      const base = title.replace(/[^a-z0-9 _-]/gi, "_") || "Orbit";
       const files: Record<string, Uint8Array> = {};
-      if (format !== "Short") {
+      if (mode === "Timeline" || mode === "Bundle") {
         const { blob, ext, saved } = await render(
-          { ...p, ratio: format === "Bundle" ? "16:9" : p.ratio },
+          { ...p, ratio: mode === "Bundle" ? "16:9" : p.ratio },
           assets,
           quality,
           progress,
           signal,
-          format === "Timeline" && total > 120 ? base : undefined,
+          mode === "Timeline" && total > 120 ? base : undefined,
         );
         if (saved) {
           modal("Exported");
           return;
         }
-        if (format === "Timeline") {
+        signal.throwIfAborted();
+        if (mode === "Timeline") {
           download(blob, base + "." + ext);
           return;
         }
         files["Compilation." + ext] = new Uint8Array(await blob.arrayBuffer());
       }
-      const list = format === "Short" ? [c!] : clips;
+      const list = mode === "Short" ? [selected] : clips;
       for (const [i, cut] of list.entries()) {
-        const { blob, ext } = await render(
+        signal.throwIfAborted();
+        const label =
+          mode === "Short"
+            ? "Short " + number
+            : "Short " + (i + 1) + " of " + list.length;
+        progress(label + " · " + secondsLabel(duration(cut)));
+        const { blob, ext, saved } = await render(
           { ...p, clips: [cut], ratio: "9:16" },
           assets,
           quality,
-          (msg) =>
-            progress("Short " + (i + 1) + " of " + list.length + " · " + msg),
+          (msg) => progress(label + " · " + msg),
           signal,
+          mode === "Short" && duration(cut) > 120 ? singleName : undefined,
         );
-        if (format === "Short") {
-          download(blob, base + "-short." + ext);
+        if (saved) {
+          modal("Exported");
+          return;
+        }
+        signal.throwIfAborted();
+        if (mode === "Short") {
+          download(blob, singleName + "." + ext);
           return;
         }
         files["Short-" + (i + 1) + "." + ext] = new Uint8Array(
@@ -673,11 +751,12 @@ function App() {
         );
       }
       const { zipSync } = await import("fflate");
+      signal.throwIfAborted();
       download(
         new Blob([new Uint8Array(zipSync(files, { level: 0 }))], {
           type: "application/zip",
         }),
-        base + ".zip",
+        base + (mode === "Bundle" ? "-bundle" : "-shorts") + ".zip",
       );
     });
   }
@@ -705,7 +784,7 @@ function App() {
       },
       true,
     );
-    seek(at);
+    seek(at + 0.00001);
   };
   const cueEdit = (cue: Cue, patch: Partial<Cue>) => {
     if (c)
@@ -790,7 +869,7 @@ function App() {
         >
           <Sparkles /> Auto Edit
         </Btn>
-        <Btn className="primary" disabled={!c} onClick={() => open("Export")}>
+        <Btn className="primary" disabled={!c} onClick={() => openExport()}>
           <ArrowUpFromLine />
           Export
         </Btn>
@@ -891,9 +970,9 @@ function App() {
                       </select>
                     </div>
                     <p>
-                      The server temporarily retrieves the linked video for up to 6 graded shorts. Only use videos
-                      you’re allowed to download and edit, with no protected
-                      music.
+                      The server temporarily retrieves the linked video for up
+                      to 6 graded shorts. Only use videos you’re allowed to
+                      download and edit, with no protected music.
                     </p>
                   </>
                 )}
@@ -951,44 +1030,51 @@ function App() {
                 Find highlights
               </Btn>
               <p>
-                Review each short, adjust color or trim, then export the full
-                set.
+                Select a short to preview it. Use its download button for just
+                that clip.
               </p>
               <Btn
-                className="all"
+                className="all shortsZip"
                 disabled={!c}
-                onClick={() => {
-                  output("Bundle");
-                  open("Export");
-                }}
+                onClick={() => openExport("Shorts")}
               >
                 <Download />
-                Export all shorts
+                Export all shorts · ZIP
               </Btn>
               {clips.map((k, i) => (
-                <button
+                <div
                   key={k.id}
                   className={"cut " + (c === k ? "selected" : "")}
-                  onClick={() => jump(i)}
                 >
-                  <img
-                    alt=""
-                    src={(() => {
-                      const a = assets.find((a) => a.id === k.source)!;
-                      return a.thumbs[
-                        Math.floor((k.a / a.len) * a.thumbs.length)
-                      ];
-                    })()}
-                  />
-                  <div>
-                    Short {i + 1}
-                    {k.fit ? " · Fit" : ""}
-                    <p>
-                      {short(k.a)} – {short(k.b)}
-                    </p>
-                  </div>
-                  <ChevronRight />
-                </button>
+                  <button
+                    className="cutPreview"
+                    aria-label={"Preview Short " + (i + 1)}
+                    aria-pressed={c === k}
+                    onClick={() => jump(i)}
+                  >
+                    <img
+                      alt=""
+                      src={(() => {
+                        const a = assets.find((a) => a.id === k.source)!;
+                        return a.thumbs[
+                          Math.floor((k.a / a.len) * a.thumbs.length)
+                        ];
+                      })()}
+                    />
+                    <span>
+                      Short {i + 1}
+                      {k.fit ? " · Fit" : ""}
+                      <small>{secondsLabel(duration(k))} · 9:16</small>
+                    </span>
+                  </button>
+                  <Btn
+                    className="cutDownload"
+                    title={"Download Short " + (i + 1)}
+                    onClick={() => exportFiles("Short", k)}
+                  >
+                    <Download />
+                  </Btn>
+                </div>
               ))}
             </>
           ) : (
@@ -1042,7 +1128,7 @@ function App() {
                   }
                 >
                   <Download />
-                  SRT
+                  Timeline SRT
                 </Btn>
               </div>
               <select
@@ -1420,26 +1506,14 @@ function App() {
             <Trash2 />
           </Btn>
           {trim && c && m && (
-            <>
-              <label>
-                In{" "}
-                <input
-                  type="number"
-                  step=".1"
-                  value={+c.a.toFixed(2)}
-                  onChange={(e) => range("a", +e.target.value)}
-                />
-              </label>
-              <label>
-                Out{" "}
-                <input
-                  type="number"
-                  step=".1"
-                  value={+c.b.toFixed(2)}
-                  onChange={(e) => range("b", +e.target.value)}
-                />
-              </label>
-            </>
+            <React.Fragment key={c.id}>
+              <TrimField label="In" value={c.a} commit={(v) => range("a", v)} />
+              <TrimField
+                label="Out"
+                value={c.b}
+                commit={(v) => range("b", v)}
+              />
+            </React.Fragment>
           )}
           <div className="spacer" />
           <Btn
@@ -1684,15 +1758,43 @@ function App() {
                   <>
                     <p>Choose your output</p>
                     <select
+                      aria-label="Export scope"
                       value={format}
-                      onChange={(e) => output(e.target.value)}
+                      onChange={(e) => output(e.target.value as ExportMode)}
                     >
-                      <option value="Timeline">Timeline · {p.ratio}</option>
-                      <option value="Short">Selected clip · 9:16</option>
+                      <option value="Short">Short {idx + 1} only · 9:16</option>
+                      <option value="Timeline">
+                        Full timeline · {p.ratio}
+                      </option>
+                      <option value="Shorts">
+                        All {clips.length} shorts only · ZIP
+                      </option>
                       <option value="Bundle">
-                        Compilation + {clips.length} vertical shorts · ZIP
+                        Compilation + {clips.length} shorts · ZIP
                       </option>
                     </select>
+                    <div className="summary">
+                      {format === "Short" && c ? (
+                        <>
+                          <strong>
+                            Short {idx + 1} · {secondsLabel(duration(c))}
+                          </strong>
+                          <span>{m?.name}</span>
+                          <span>
+                            Source {preciseTime(c.a)} – {preciseTime(c.b)}
+                          </span>
+                        </>
+                      ) : format === "Timeline" ? (
+                        <strong>One video · {secondsLabel(total)}</strong>
+                      ) : (
+                        <strong>
+                          {clips.length} vertical clips
+                          {format === "Bundle"
+                            ? " + landscape compilation"
+                            : ""}
+                        </strong>
+                      )}
+                    </div>
                     <p>Resolution</p>
                     <select
                       value={quality}
@@ -1706,9 +1808,16 @@ function App() {
                       unavailable. Keep this tab open. Large exports need extra
                       memory.
                     </p>
-                    <Btn className="primary" onClick={exportFiles}>
+                    <Btn
+                      className="primary"
+                      onClick={() => c && exportFiles(format, c)}
+                    >
                       <Download />
-                      Export video
+                      {format === "Short"
+                        ? "Download Short " + (idx + 1)
+                        : format === "Timeline"
+                          ? "Export video"
+                          : "Download ZIP"}
                     </Btn>
                   </>
                 ) : (
